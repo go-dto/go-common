@@ -130,11 +130,7 @@ jobs:
 
   database-integration:
     name: Database integration
-    # ubuntu-latest is Ubuntu 26.04 (Linux 7.0). MongoDB 8 refuses to start on
-    # kernel 6.19+ and its Ubuntu exemption still misdetects patched kernels
-    # (SERVER-121912, SERVER-136848). Return to ubuntu-latest once a pinned
-    # mongo image starts there.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
       mysql:
@@ -160,7 +156,13 @@ jobs:
           --health-timeout=5s
           --health-retries=20
       mongodb:
-        image: mongo:8@sha256:d731d77bfd7afd66bd487bdf627b5bf7ce4c3602ec461d635977021db529ebbc
+        # Runner kernels are 6.19+. MongoDB 8.0.37+ recognises patched Ubuntu
+        # 7.0 kernels (SERVER-131779); GLIBC_TUNABLES makes glibc own rseq so
+        # TCMalloc cannot crash on kernels without the rseq fix
+        # (SERVER-121912).
+        image: mongo:8.0.38@sha256:479e85ced54ffb8a40dade1dcde2da2a9ae858515b9415e9cc54bfb8f0575d01
+        env:
+          GLIBC_TUNABLES: glibc.pthread.rseq=1
         ports:
           - 27017:27017
         options: >-
