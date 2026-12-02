@@ -58,6 +58,38 @@ jobs:
           printf 'Total coverage: %s%% (minimum %s%%)\n' "$total" "$COVERAGE_MIN"
           awk -v total="$total" -v minimum="$COVERAGE_MIN" 'BEGIN { exit !(total >= minimum) }'
 
+  # The go.mod directive is a minimum. Consumers may build with newer Go
+  # releases, so verify compatibility with them without raising the minimum.
+  # Staticcheck and the coverage gate stay in the primary Test job: the pinned
+  # staticcheck release does not support newer Go export data.
+  test-newer-go:
+    name: Test (Go ${{ matrix.go-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ['1.27.x']
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ matrix.go-version }}
+          check-latest: true
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test with race detector
+        run: go test -race -count=1 ./...
+
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
+
   vulnerability-scan:
     name: Vulnerability scan
     runs-on: ubuntu-latest
@@ -124,7 +156,13 @@ jobs:
           --health-timeout=5s
           --health-retries=20
       mongodb:
-        image: mongo:8@sha256:d731d77bfd7afd66bd487bdf627b5bf7ce4c3602ec461d635977021db529ebbc
+        # Runner kernels are 6.19+. MongoDB 8.0.37+ recognises patched Ubuntu
+        # 7.0 kernels (SERVER-131779); GLIBC_TUNABLES makes glibc own rseq so
+        # TCMalloc cannot crash on kernels without the rseq fix
+        # (SERVER-121912).
+        image: mongo:8.0.38@sha256:479e85ced54ffb8a40dade1dcde2da2a9ae858515b9415e9cc54bfb8f0575d01
+        env:
+          GLIBC_TUNABLES: glibc.pthread.rseq=1
         ports:
           - 27017:27017
         options: >-

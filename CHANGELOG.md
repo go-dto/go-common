@@ -5,6 +5,28 @@ versioning; unreleased APIs may still change before their first tagged release.
 
 ## Unreleased
 
+### Added
+
+- Production-bounded OpenTelemetry trace and metric pipeline over OTLP gRPC
+  (default) or OTLP/HTTP protobuf via `Config.Protocol`,
+  including verified TLS, sampling, retry, batch limits, W3C Trace Context, and
+  graceful shutdown.
+- Optional `telemetry/logbridge` correlation for Zap logs without changing the
+  existing logger field contract or exporting duplicate log records.
+
+### Changed
+
+- Minimum toolchain raised to Go 1.26.11 (fixes GO-2026-6859 in `net/http`)
+  and `klauspost/compress` pinned to a fixed release after reachable
+  vulnerability findings in the previous versions.
+
+### Fixed
+
+- `broker/redis` no longer writes duplicate dead-letter entries when a
+  reclaimed message is settled concurrently by two deliveries. The DLQ script
+  now acknowledges first and copies to the DLQ only if the entry was still
+  pending.
+
 ## v0.2.0 - 2026-10-10
 
 ### Added

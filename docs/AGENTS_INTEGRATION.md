@@ -14,8 +14,8 @@ service tersebut.
 ## Ruang lingkup
 
 - Pakai `github.com/go-dto/go-common` hanya untuk concern infrastruktur:
-  structured logging, outbound HTTP, cache, database connection/readiness, dan
-  broker.
+  structured logging, OpenTelemetry, outbound HTTP, cache, database
+  connection/readiness, dan broker.
 - Pertahankan business logic, kontrak endpoint, model domain, dan pola
   repository milik service.
 - Import hanya package yang dibutuhkan. Jangan menambahkan semua driver ke
@@ -35,6 +35,9 @@ service tersebut.
 - `go-common@v0.2.0` membutuhkan Go `1.26.9` atau lebih baru. Jangan menaikkan
   toolchain project secara diam-diam; laporkan jika versi Go project belum
   kompatibel.
+- Perubahan `telemetry` yang masih unreleased membutuhkan Go `1.26.11` atau
+  lebih baru. Gunakan requirement dari tag semver yang benar-benar dipilih
+  service, bukan requirement branch `main` secara otomatis.
 
 ## Sebelum implementasi
 
@@ -60,6 +63,8 @@ service tersebut.
 | Kebutuhan service | Package | Lifecycle wajib |
 |---|---|---|
 | Structured/access log | `logger` | `ConfigFromEnv` -> `ValidateProduction` -> `Init` -> `Close` |
+| Trace/metric OTLP | `telemetry` | `DefaultConfig` -> `ValidateProduction` -> `Init` -> `Shutdown` dengan deadline |
+| Korelasi log OTel | `telemetry/logbridge` | OTel span -> `logbridge.FromContext` atau middleware -> Zap JSON |
 | Outbound HTTP | `httpclient` | satu client per upstream -> `ValidateProduction` -> `New` -> `CloseIdleConnections` |
 | Distributed cache | `cache/redis` | config/pool cache khusus -> `ValidateProduction` -> `New` -> `Close` |
 | Cache unit test | `cache/memory` | bounded in-process store -> `Close` |
@@ -119,6 +124,35 @@ dependency yang sama.
 - `Response` sudah bounded, dibuffer, dan body transport sudah ditutup. Jangan
   menambahkan lifecycle `net/http.Response.Body` sendiri.
 - Panggil `CloseIdleConnections()` pada graceful shutdown.
+
+### Telemetry
+
+- Package ini belum ada pada `v0.2.0`; jangan mengimpor dari dokumentasi `main`
+  sampai tersedia tag semver yang memuatnya.
+- `logger` tetap menghasilkan log Zap JSON. `telemetry` hanya mengelola trace,
+  metric, OTLP exporter, dan propagation; jangan mengaktifkan jalur log kedua
+  yang menyebabkan duplicate ingestion.
+- Mulai dari `telemetry.DefaultConfig()`, isi metadata service dan endpoint,
+  panggil `ValidateProduction()`, lalu `telemetry.Init()` setelah logger aktif.
+- Pilih `Protocol` sesuai port collector: `ProtocolGRPC` (default, 4317) atau
+  `ProtocolHTTPProtobuf` (4318). Mismatch protokol/port tidak menggagalkan
+  `Init`; ekspor gagal diam-diam dan hanya terlihat dari `OnError`.
+  `Endpoint` selalu `host:port` tanpa scheme.
+- OTLP production wajib TLS terverifikasi serta queue, batch, request size,
+  retry, sampling, export timeout, dan shutdown deadline yang bounded.
+- `OnError` hanya mencatat `ErrorEvent.Kind`; jangan log raw error, config,
+  endpoint, authentication header, certificate, atau telemetry payload.
+- Gunakan nama span, metric, dan attribute stabil/low-cardinality. URL, raw path,
+  query, credential, payload medis, dan identifier pasien dilarang.
+- Gunakan `telemetry/logbridge` agar `otel_trace_id`/`otel_span_id` terhubung ke
+  log. Jangan mengganti field `trace_id`/`span_id` logger lama.
+- Wrapper HTTP dari luar ke dalam adalah OTel server instrumentation,
+  `logbridge.HTTPMiddleware`, logger middleware, lalu security/business routes.
+- W3C Trace Context aktif; baggage tidak boleh diaktifkan tanpa allowlist dan
+  threat-model. Collector bukan dependency readiness/liveness karena telemetry
+  bersifat fail-open.
+- Tutup telemetry setelah server/consumer/dependency berhenti dan sebelum
+  `logger.Close`, menggunakan context deadline.
 
 ### Database
 
@@ -211,6 +245,7 @@ dependency yang sama.
 load config/secrets
   -> validasi semua production config
   -> init logger
+  -> init telemetry
   -> buka reusable DB pool / HTTP client / cache / broker
   -> pasang /livez tanpa dependency
   -> pasang /readyz dengan dependency checks
@@ -222,6 +257,7 @@ load config/secrets
   -> close Redis cache
   -> close idle HTTP connections
   -> close/disconnect database
+  -> flush/shutdown telemetry dengan deadline
   -> flush/close logger
 ```
 
@@ -249,6 +285,9 @@ memuat secret.
   Redis nyata, serta jalur TLS+auth. Gunakan
   `broker/memory` untuk unit test business handler; laporkan dengan jelas bila
   integration test cloud tidak tersedia.
+- Telemetry: config/TLS invalid, exporter init failure yang sanitized,
+  timeout/cancel, callback panic, concurrent shutdown, log correlation tanpa
+  duplicate key, serta OTLP integration test dengan verified TLS.
 - Jalankan minimal quality gate project:
 
   ```bash

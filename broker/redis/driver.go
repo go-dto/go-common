@@ -18,15 +18,21 @@ import (
 	"github.com/go-dto/go-common/logger"
 )
 
+// deadLetterScript acknowledges the source entry and copies it to the DLQ
+// atomically. The DLQ write happens only when XACK removed the entry from the
+// group's pending list, so a concurrent reclaim of the same message that has
+// already been settled cannot produce a duplicate DLQ entry. It returns 0 when
+// the entry was no longer pending.
 var deadLetterScript = goredis.NewScript(`
-local dlq_id = redis.call('XADD', KEYS[2], 'MAXLEN', '~', ARGV[1], '*',
+if redis.call('XACK', KEYS[1], ARGV[7], ARGV[4]) == 0 then
+  return 0
+end
+return redis.call('XADD', KEYS[2], 'MAXLEN', '~', ARGV[1], '*',
   'data', ARGV[2],
   'attributes', ARGV[3],
   'source_id', ARGV[4],
   'delivery_attempt', ARGV[5],
   'failure_kind', ARGV[6])
-redis.call('XACK', KEYS[1], ARGV[7], ARGV[4])
-return dlq_id
 `)
 
 // Driver implements broker.Driver. It is safe for concurrent publishers and

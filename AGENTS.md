@@ -24,6 +24,8 @@ Package utama:
   typed miss/error, TLS, pool, readiness, dan privacy-safe observability.
 - `database`: koneksi, startup retry, readiness, dan production validation untuk
   MySQL, PostgreSQL, dan MongoDB.
+- `telemetry`: lifecycle OpenTelemetry trace/metric melalui OTLP gRPC/HTTP serta
+  `telemetry/logbridge` untuk korelasi logger tanpa double logging.
 - `broker`: publish/subscribe, trace propagation, handler timeout, panic
   isolation, ack/nack, Redis Streams reclaim/DLQ, dan graceful shutdown.
 
@@ -135,18 +137,41 @@ Package utama:
 - Cache dan queue Redis harus memakai credential, client/pool, dan idealnya
   deployment terpisah; logical DB/prefix bukan resource isolation.
 
+### Telemetry
+
+- `logger` dan `telemetry` tetap concern terpisah. Log utama tetap Zap JSON;
+  jangan menambahkan OTLP log exporter jika stdout sudah dikumpulkan agent.
+- Mulai dari `telemetry.DefaultConfig()`, panggil `ValidateProduction()`, lalu
+  `telemetry.Init()`. Tutup runtime sebelum logger dengan deadline.
+- Production wajib verified TLS, bounded queue/batch/request/retry/timeout,
+  service/environment metadata, serta sanitized `OnError` callback.
+- Jangan log config, endpoint, header, certificate, atau raw exporter error.
+  Callback hanya boleh memakai `telemetry.ErrorEvent.Kind`.
+- Gunakan `telemetry/logbridge` untuk `otel_trace_id` dan `otel_span_id`.
+  Pertahankan `trace_id`/`span_id` logger lama agar backward-compatible.
+- OTel server instrumentation harus berada di luar `logbridge.HTTPMiddleware`,
+  lalu logger middleware tetap berada di luar auth/rate-limit/business routes.
+- Nama span/instrument dan attribute harus stabil serta low-cardinality. Jangan
+  memasukkan URL, query, payload, credential, hostname internal, atau identifier
+  pasien.
+- W3C Trace Context boleh dipropagasikan. Baggage tetap nonaktif kecuali sudah
+  ada threat-model dan allowlist field yang eksplisit.
+- Telemetry fail-open dan bukan dependency bisnis; jangan pasang collector pada
+  liveness/readiness service.
+
 ## Urutan bootstrap service
 
 ```text
 load env/config
   -> ValidateProduction semua config
   -> Init logger
+  -> Init telemetry setelah logger
   -> buat reusable HTTP client / DB pool / cache / broker
   -> pasang /readyz dan business routes
   -> pasang HTTP middleware dengan route template
   -> start server/consumer
   -> SIGTERM: stop accepting work
-  -> shutdown HTTP, broker, cache, HTTP idle connections, DB, logger dengan deadline
+  -> shutdown HTTP, broker, cache, HTTP idle connections, DB, telemetry, logger dengan deadline
 ```
 
 Gunakan contoh siap-adaptasi di

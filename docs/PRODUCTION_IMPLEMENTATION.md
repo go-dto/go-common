@@ -8,6 +8,10 @@ Catatan release: `cache/redis` dan `broker/redis` tersedia mulai `v0.2.0`. Pin
 service ke tag semver yang benar-benar memuat package tersebut; jangan memakai
 branch atau pseudo-version untuk production.
 
+Package `telemetry` dan `telemetry/logbridge` masih unreleased dan belum tersedia
+dalam `v0.2.0`. Tunggu tag semver berikutnya sebelum menggunakannya di service
+production.
+
 Untuk aturan siap-salin ke `AGENTS.md` repository service, gunakan
 [`AGENTS_INTEGRATION.md`](AGENTS_INTEGRATION.md). Aturan contributor yang
 mengembangkan library tetap berada di [`../AGENTS.md`](../AGENTS.md).
@@ -18,6 +22,7 @@ mengembangkan library tetap berada di [`../AGENTS.md`](../AGENTS.md).
 configuration
   -> production validation
   -> logger
+  -> telemetry
   -> database + outbound client + cache + broker
   -> readiness + application routes
   -> HTTP server / subscriber
@@ -29,6 +34,97 @@ Gunakan versi semver yang sudah dirilis, bukan branch bergerak:
 ```bash
 go get github.com/go-dto/go-common@vX.Y.Z
 ```
+
+## Contoh OpenTelemetry + korelasi logger
+
+`telemetry` mengekspor trace dan metric melalui OTLP gRPC (default) atau
+OTLP/HTTP protobuf (`Protocol = telemetry.ProtocolHTTPProtobuf`, port 4318).
+Structured log tetap
+dikirim oleh `logger`; `telemetry/logbridge` hanya menambahkan correlation field
+OTel sehingga log tidak dikirim dua kali.
+
+Inisialisasi telemetry setelah logger agar callback error yang telah disanitasi
+dapat dicatat:
+
+```go
+telemetryConfig := telemetry.DefaultConfig()
+telemetryConfig.Enabled = true
+telemetryConfig.ServiceName = logConfig.ServiceName
+telemetryConfig.ServiceVersion = logConfig.Version
+telemetryConfig.Environment = logConfig.Environment
+telemetryConfig.Protocol = telemetry.Protocol(os.Getenv("OTEL_EXPORTER_OTLP_PROTOCOL")) // grpc | http/protobuf
+telemetryConfig.Endpoint = os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") // host:port
+telemetryConfig.TLSConfig = &tls.Config{
+	MinVersion: tls.VersionTLS12,
+	ServerName: os.Getenv("OTEL_EXPORTER_OTLP_SERVER_NAME"),
+}
+if authorization := os.Getenv("OTEL_EXPORTER_OTLP_AUTHORIZATION"); authorization != "" {
+	telemetryConfig.Headers = map[string]string{"authorization": authorization}
+}
+telemetryConfig.TraceSampleRatio = 0.1
+telemetryConfig.OnError = func(event telemetry.ErrorEvent) {
+	logger.L().Warn("telemetry pipeline error",
+		zap.String("error_kind", string(event.Kind)))
+}
+if err := telemetryConfig.ValidateProduction(); err != nil {
+	return err
+}
+otelRuntime, err := telemetry.Init(ctx, telemetryConfig)
+if err != nil {
+	return err
+}
+defer func() {
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := otelRuntime.Shutdown(shutdownCtx); err != nil {
+		logger.L().Warn("telemetry shutdown failed",
+			zap.String("error_kind", "shutdown"))
+	}
+}()
+```
+
+Gunakan runtime yang dikembalikan, bukan membuat provider lain:
+
+```go
+ctx, span := otelRuntime.Tracer("patient-gateway").Start(ctx, "patient.get")
+defer span.End()
+
+logbridge.FromContext(ctx).Info("patient lookup finished",
+	zap.String("operation", "patient.get"))
+```
+
+Nama span, metric, dan attribute harus stabil serta low-cardinality. Jangan
+memasukkan raw URL/path/query, patient ID, payload, token, atau hostname
+dependency. `ErrorEvent` tidak membawa raw exporter error dengan sengaja.
+
+Untuk HTTP, OTel middleware harus membuat server span sebelum bridge dan access
+logger. Wrapper berikut ditulis dari dalam ke luar:
+
+```go
+handler := logger.HTTPMiddleware(logger.HTTPMiddlewareOptions{
+	Route: func(r *http.Request) string { return r.Pattern },
+})(mux)
+handler = logbridge.HTTPMiddleware(handler)
+handler = otelhttp.NewHandler(handler, "http.server")
+```
+
+Tambahkan import yang relevan:
+
+```go
+import (
+	"crypto/tls"
+
+	"github.com/go-dto/go-common/telemetry"
+	"github.com/go-dto/go-common/telemetry/logbridge"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.uber.org/zap"
+)
+```
+
+Collector tidak dipasang pada readiness/liveness karena telemetry bersifat
+fail-open. Pantau exporter di platform observability. Pada shutdown, hentikan
+server/consumer lebih dahulu, lalu dependency, telemetry dengan deadline, dan
+terakhir logger.
 
 ## Contoh HTTP service + PostgreSQL + outbound client
 
@@ -485,6 +581,10 @@ rate dan outage window, bukan menganggapnya sebagai retention waktu.
 - POST/PATCH retry menggunakan idempotency key.
 - Subscriber idempotent serta memiliki retry/dead-letter policy.
 - Shutdown HTTP, broker, cache, idle connection, database, dan logger bounded.
+- OTLP memakai verified TLS dan bounded sampling/queue/batch/request/retry;
+  telemetry ditutup dengan deadline sebelum logger tanpa menjadi readiness.
+- Log tetap memiliki satu ingestion path; `logbridge` hanya menambahkan
+  `otel_trace_id`/`otel_span_id`, bukan mengekspor log kedua kali.
 - `go test -race`, Staticcheck, govulncheck, secret scan, coverage, dan integration
   test untuk commit release semuanya hijau.
 - Release memakai commit bersih dan tag semver immutable.
