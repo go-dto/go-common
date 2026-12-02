@@ -21,23 +21,22 @@ service tersebut.
 - Import hanya package yang dibutuhkan. Jangan menambahkan semua driver ke
   service yang tidak memakainya.
 - Gunakan release semver eksplisit. Tag publik saat dokumen ini diperbarui adalah
-  `v0.2.0`:
+  `v0.3.0`:
 
   ```bash
-  go get github.com/go-dto/go-common@v0.2.0
+  go get github.com/go-dto/go-common@v0.3.0
   ```
 
 - Jangan memakai `@latest`, branch, pseudo-version, atau `replace` lokal pada
   perubahan yang akan di-commit. Saat upgrade, baca release note dan review
   perubahan API terlebih dahulu.
-- `cache/redis` dan `broker/redis` tersedia mulai `v0.2.0`. Pastikan versi di
-  `go.mod` dan tautan dokumentasi diperbarui secara konsisten.
-- `go-common@v0.2.0` membutuhkan Go `1.26.9` atau lebih baru. Jangan menaikkan
-  toolchain project secara diam-diam; laporkan jika versi Go project belum
-  kompatibel.
-- Perubahan `telemetry` yang masih unreleased membutuhkan Go `1.26.11` atau
-  lebih baru. Gunakan requirement dari tag semver yang benar-benar dipilih
-  service, bukan requirement branch `main` secara otomatis.
+- `cache/redis` dan `broker/redis` tersedia mulai `v0.2.0`; `telemetry` dan
+  `telemetry/logbridge` tersedia mulai `v0.3.0`. Pastikan versi di `go.mod` dan
+  tautan dokumentasi diperbarui secara konsisten.
+- `go-common@v0.3.0` membutuhkan Go `1.26.11` atau lebih baru (`v0.2.0`:
+  `1.26.9`). Jangan menaikkan toolchain project secara diam-diam; laporkan jika
+  versi Go project belum kompatibel. Service di Go 1.27 harus memakai `1.27.4`
+  atau lebih baru karena patch sebelumnya masih terdampak GO-2026-6859.
 
 ## Sebelum implementasi
 
@@ -127,8 +126,8 @@ dependency yang sama.
 
 ### Telemetry
 
-- Package ini belum ada pada `v0.2.0`; jangan mengimpor dari dokumentasi `main`
-  sampai tersedia tag semver yang memuatnya.
+- Package ini tersedia mulai `v0.3.0`; jangan mengimpor dari versi yang lebih
+  lama atau dari branch `main`.
 - `logger` tetap menghasilkan log Zap JSON. `telemetry` hanya mengelola trace,
   metric, OTLP exporter, dan propagation; jangan mengaktifkan jalur log kedua
   yang menyebabkan duplicate ingestion.

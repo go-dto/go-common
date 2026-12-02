@@ -6,9 +6,8 @@ protobuf. Structured log tetap menjadi
 tanggung jawab `logger`; gunakan `telemetry/logbridge` untuk menambahkan korelasi
 OTel ke log Zap tanpa mengirim log dua kali.
 
-Package ini belum tersedia dalam tag `v0.2.0`. Service production harus menunggu
-tag semver berikutnya yang memuat package ini; jangan memakai branch atau
-pseudo-version.
+Package ini tersedia mulai `v0.3.0` dan membutuhkan Go `1.26.11` atau lebih baru.
+Pin tag semver eksplisit; jangan memakai branch atau pseudo-version.
 
 ## Jaminan desain
 

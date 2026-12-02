@@ -8,9 +8,8 @@ Catatan release: `cache/redis` dan `broker/redis` tersedia mulai `v0.2.0`. Pin
 service ke tag semver yang benar-benar memuat package tersebut; jangan memakai
 branch atau pseudo-version untuk production.
 
-Package `telemetry` dan `telemetry/logbridge` masih unreleased dan belum tersedia
-dalam `v0.2.0`. Tunggu tag semver berikutnya sebelum menggunakannya di service
-production.
+Package `telemetry` dan `telemetry/logbridge` tersedia mulai `v0.3.0`, yang
+membutuhkan Go `1.26.11` atau lebih baru.
 
 Untuk aturan siap-salin ke `AGENTS.md` repository service, gunakan
 [`AGENTS_INTEGRATION.md`](AGENTS_INTEGRATION.md). Aturan contributor yang

@@ -5,6 +5,8 @@ versioning; unreleased APIs may still change before their first tagged release.
 
 ## Unreleased
 
+## v0.3.0 - 2026-12-02
+
 ### Added
 
 - Production-bounded OpenTelemetry trace and metric pipeline over OTLP gRPC
