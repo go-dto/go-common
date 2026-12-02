@@ -151,6 +151,62 @@ func TestMalformedMessageGoesDirectlyToDeadLetter(t *testing.T) {
 	}
 }
 
+func TestDeadLetterIsIdempotentForConcurrentSettlement(t *testing.T) {
+	m := miniredis.RunT(t)
+	cfg := testConfig(m)
+	d, err := NewDriver(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ctx := context.Background()
+	sub := d.cfg.Subscriptions["worker"]
+	stream, _ := d.StreamKey("jobs")
+	dlq, _ := d.DeadLetterKey("worker")
+	if err := d.client.XAdd(ctx, &goredis.XAddArgs{
+		Stream: stream, Values: []any{fieldData, "payload", fieldAttributes, "{}"},
+	}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	streams, err := d.client.XReadGroup(ctx, &goredis.XReadGroupArgs{
+		Group: sub.Group, Consumer: d.cfg.ConsumerName, Streams: []string{stream, ">"}, Count: 1,
+	}).Result()
+	if err != nil || len(streams) != 1 || len(streams[0].Messages) != 1 {
+		t.Fatalf("XReadGroup = %+v, %v", streams, err)
+	}
+	raw := streams[0].Messages[0]
+
+	// Two deliveries of the same pending entry (for example after a reclaim
+	// race) both try to dead-letter it; only the first may write to the DLQ.
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for range 2 {
+		wg.Go(func() {
+			errs <- d.deadLetter(ctx, "worker", sub, stream, raw, 2, "max_attempts")
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("deadLetter = %v", err)
+		}
+	}
+	if count, err := d.client.XLen(ctx, dlq).Result(); err != nil || count != 1 {
+		t.Fatalf("DLQ length = %d, %v; want 1", count, err)
+	}
+	if err := d.deadLetter(ctx, "worker", sub, stream, raw, 3, "max_attempts"); err != nil {
+		t.Fatalf("settled deadLetter = %v", err)
+	}
+	if count, err := d.client.XLen(ctx, dlq).Result(); err != nil || count != 1 {
+		t.Fatalf("DLQ length after settled retry = %d, %v; want 1", count, err)
+	}
+	pending, err := d.client.XPending(ctx, stream, sub.Group).Result()
+	if err != nil || pending.Count != 0 {
+		t.Fatalf("pending = %+v, %v; want none", pending, err)
+	}
+}
+
 func TestPermanentErrorIsAckedWithoutDeadLetter(t *testing.T) {
 	m := miniredis.RunT(t)
 	cfg := testConfig(m)
@@ -629,7 +685,11 @@ func TestRealRedisIntegration(t *testing.T) {
 		Addrs: []string{addr}, Password: password, TLSConfig: tlsConfig,
 		KeyPrefix: prefix, Topics: []string{"jobs"}, ConsumerName: "integration-1",
 		Subscriptions: map[string]Subscription{"worker": {Topic: "jobs"}}, AutoCreateGroups: true,
-		BlockTimeout: 50 * time.Millisecond, ClaimMinIdle: 50 * time.Millisecond,
+		// ClaimMinIdle leaves a wide margin over HandlerTimeout plus Redis
+		// round trips. A tight margin lets a slow runner reclaim a delivery
+		// that is still being processed, which skips the handler retry this
+		// test asserts.
+		BlockTimeout: 50 * time.Millisecond, ClaimMinIdle: 250 * time.Millisecond,
 		MaxDeliveryAttempts: 2, StartupAttempts: 1,
 	}
 	b, err := New(context.Background(), cfg, broker.Options{HandlerTimeout: 10 * time.Millisecond, DisableLogging: true})

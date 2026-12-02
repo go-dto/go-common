@@ -20,6 +20,13 @@ versioning; unreleased APIs may still change before their first tagged release.
   and `klauspost/compress` pinned to a fixed release after reachable
   vulnerability findings in the previous versions.
 
+### Fixed
+
+- `broker/redis` no longer writes duplicate dead-letter entries when a
+  reclaimed message is settled concurrently by two deliveries. The DLQ script
+  now acknowledges first and copies to the DLQ only if the entry was still
+  pending.
+
 ## v0.2.0 - 2026-10-10
 
 ### Added
