@@ -130,7 +130,11 @@ jobs:
 
   database-integration:
     name: Database integration
-    runs-on: ubuntu-latest
+    # ubuntu-latest is Ubuntu 26.04 (Linux 7.0). MongoDB 8 refuses to start on
+    # kernel 6.19+ and its Ubuntu exemption still misdetects patched kernels
+    # (SERVER-121912, SERVER-136848). Return to ubuntu-latest once a pinned
+    # mongo image starts there.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       mysql:
